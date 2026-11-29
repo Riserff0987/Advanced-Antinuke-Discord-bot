@@ -630,7 +630,7 @@ class AntiNuke(commands.Cog):
 
     async def find_adder(self, guild, bot_id):
         """The bot's own record first. The audit log is only a fallback, for bots added before that record existed."""
-        rec = BOT_SETTINGS.data.get("bot_adders", {}).get(f"{guild.id}:{bot_id}")
+        rec = self.store.get(guild.id).get("bot_adders", {}).get(f"{guild.id}:{bot_id}")
         if rec:
             return rec["adder"]
         try:
