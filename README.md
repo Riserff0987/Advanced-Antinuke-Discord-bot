@@ -172,7 +172,7 @@ MIT. See the LICENSE file.
 - `/screening`: Premium: new-member screening with a DM button.
 - `/securityaudit`: Premium: exportable security audit report.
 - `/securityscore`: Premium: server security score with fixes.
-- `/servers`: Owner: list every server the bot is in, with an invite link.
+- `/servers`: Bot owners only: list every server the bot is in, with an invite link.
 - `/setup`: Guided setup for anti-nuke, anti-spam and anti-raid.
 - `/slowburn`: Owner: destructive actions per hour before a punishment.
 - `/slowmode`: Set channel slowmode in seconds (0 to disable).
