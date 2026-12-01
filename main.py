@@ -4811,33 +4811,37 @@ async def apply_presence(data):
 SUPPORT_URL = "https://discord.gg/jRQWFHRGn4"
 
 
-@bot.hybrid_command(name="servers", description="Owner: list every server the bot is in, with an invite link.")
+@bot.hybrid_command(name="servers", description="Bot owners only: list every server the bot is in, with an invite link.")
 @commands.is_owner()
 async def servers_cmd(ctx):
-    """Bot owners only. Each invite is single-use and expires after an hour."""
-    rows = []
-    for g in sorted(bot.guilds, key=lambda g: g.member_count or 0, reverse=True):
-        link = "no channel where the bot can create invites"
+    """Bot owners only. Invites are single-use and last one hour. The reply is private when run as a slash command."""
+    await ctx.defer(ephemeral=True)  # invites take time; Discord drops a reply that is not sent within 3 seconds
+    guilds = sorted(bot.guilds, key=lambda g: g.member_count or 0, reverse=True)
+
+    async def invite_for(g):
+        ch = next((c for c in g.text_channels if c.permissions_for(g.me).create_instant_invite), None)
+        if ch is None:
+            return "no channel where the bot can create invites"
         try:
-            ch = next((c for c in g.text_channels if c.permissions_for(g.me).create_instant_invite), None)
-            if ch is not None:
-                inv = await ch.create_invite(max_age=3600, max_uses=1, unique=True, reason="Owner server list")
-                link = inv.url
+            inv = await ch.create_invite(max_age=3600, max_uses=1, unique=True, reason="Owner server list")
+            return inv.url
         except discord.HTTPException:
-            link = "invite could not be created"
-        rows.append(f"**{g.name}** (`{g.id}`), {g.member_count or 0} members\n{link}")
+            return "invite could not be created"
+
+    links = await asyncio.gather(*(invite_for(g) for g in guilds))
+    rows = [f"**{g.name}** (`{g.id}`), {g.member_count or 0} members\n{link}" for g, link in zip(guilds, links)]
     if not rows:
-        return await ctx.send("The bot is not in any servers.")
-    await ctx.send(f"In {len(rows)} server(s):")
+        return await ctx.send("The bot is not in any servers.", ephemeral=True)
+    await ctx.send(f"In {len(rows)} server(s):", ephemeral=True)
     chunk, size = [], 0
     for row in rows:
         if chunk and size + len(row) > 3500:
-            await ctx.send(embed=discord.Embed(description="\n\n".join(chunk), color=0x3498DB))
+            await ctx.send(embed=discord.Embed(description="\n\n".join(chunk), color=0x3498DB), ephemeral=True)
             chunk, size = [], 0
         chunk.append(row)
         size += len(row) + 2
     if chunk:
-        await ctx.send(embed=discord.Embed(description="\n\n".join(chunk), color=0x3498DB))
+        await ctx.send(embed=discord.Embed(description="\n\n".join(chunk), color=0x3498DB), ephemeral=True)
 
 
 @bot.hybrid_command(name="support", description="Get the support server link.")
