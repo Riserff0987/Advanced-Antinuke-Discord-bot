@@ -446,14 +446,25 @@ DANGEROUS_PERMS = ("administrator", "manage_guild", "manage_roles", "manage_chan
                     "ban_members", "kick_members", "manage_webhooks")
 
 
+OVERWRITE_DANGEROUS = ("manage_channels", "manage_roles", "manage_webhooks", "manage_permissions")
+
+
+def overwrite_grants(ow):
+    """Channel-level dangerous permissions that a permission overwrite switches on."""
+    return {p for p in OVERWRITE_DANGEROUS if getattr(ow, p, None) is True}
+
+
 def new_dangerous(entry):
-    """Dangerous permissions this audit entry handed out: a role gaining them, or a member being given such a role."""
+    """Dangerous permissions this audit entry handed out: a role gaining them, a member being given such a role,
+    or a channel overwrite that switches them on (for example Manage Channels for @everyone in one channel)."""
     found = []
     if entry.action == discord.AuditLogAction.role_update:
         before = getattr(entry.before, "permissions", None)
         after = getattr(entry.after, "permissions", None)
         if before is not None and after is not None:
             found += [p for p in DANGEROUS_PERMS if getattr(after, p, False) and not getattr(before, p, False)]
+    elif entry.action in (discord.AuditLogAction.overwrite_create, discord.AuditLogAction.overwrite_update):
+        found += sorted(overwrite_grants(entry.after) - overwrite_grants(entry.before))
     elif entry.action == discord.AuditLogAction.member_role_update:
         for r in (getattr(entry.after, "roles", None) or []):
             perms = getattr(r, "permissions", None)
@@ -4384,6 +4395,23 @@ class SlowBurn(commands.Cog):
         if antinuke.trusted(entry.guild, uid, cfg):
             return
         now = time.time()
+        gq = self.hits[(entry.guild.id, "guild")]  # all untrusted actors together
+        gq.append((now, uid))
+        while gq and now - gq[0][0] > 3600:
+            gq.popleft()
+        guild_limit = cfg.get("slowburn_guild", 30)
+        if len(gq) > guild_limit:
+            actors = list({u for _, u in gq})[:20]
+            gq.clear()
+            for actor_id in actors:
+                pk = (entry.guild.id, actor_id)
+                if time.monotonic() - antinuke.punished.get(pk, -999) < 60:
+                    continue
+                antinuke.punished[pk] = time.monotonic()
+                await antinuke.punish(entry.guild, actor_id, cfg,
+                                      f"Slow attack across accounts: more than {guild_limit} destructive actions in an hour",
+                                      force_ban=False)
+            return
         q = self.hits[(entry.guild.id, uid)]
         q.append(now)
         while q and now - q[0] > 3600:
