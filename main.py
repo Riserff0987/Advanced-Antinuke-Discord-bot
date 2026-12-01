@@ -5425,8 +5425,8 @@ async def on_command_error(ctx, error):
     orig = error
     while hasattr(orig, "original"):
         orig = orig.original
-    if isinstance(orig, discord.Forbidden):
-        return await ctx.send("I don't have permission to do that.")
+    if isinstance(orig, (discord.Forbidden, discord.NotFound)):
+        return
     raise error
 
 
