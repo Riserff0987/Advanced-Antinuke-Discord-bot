@@ -4811,6 +4811,35 @@ async def apply_presence(data):
 SUPPORT_URL = "https://discord.gg/jRQWFHRGn4"
 
 
+@bot.hybrid_command(name="servers", description="Owner: list every server the bot is in, with an invite link.")
+@commands.is_owner()
+async def servers_cmd(ctx):
+    """Bot owners only. Each invite is single-use and expires after an hour."""
+    rows = []
+    for g in sorted(bot.guilds, key=lambda g: g.member_count or 0, reverse=True):
+        link = "no channel where the bot can create invites"
+        try:
+            ch = next((c for c in g.text_channels if c.permissions_for(g.me).create_instant_invite), None)
+            if ch is not None:
+                inv = await ch.create_invite(max_age=3600, max_uses=1, unique=True, reason="Owner server list")
+                link = inv.url
+        except discord.HTTPException:
+            link = "invite could not be created"
+        rows.append(f"**{g.name}** (`{g.id}`), {g.member_count or 0} members\n{link}")
+    if not rows:
+        return await ctx.send("The bot is not in any servers.")
+    await ctx.send(f"In {len(rows)} server(s):")
+    chunk, size = [], 0
+    for row in rows:
+        if chunk and size + len(row) > 3500:
+            await ctx.send(embed=discord.Embed(description="\n\n".join(chunk), color=0x3498DB))
+            chunk, size = [], 0
+        chunk.append(row)
+        size += len(row) + 2
+    if chunk:
+        await ctx.send(embed=discord.Embed(description="\n\n".join(chunk), color=0x3498DB))
+
+
 @bot.hybrid_command(name="support", description="Get the support server link.")
 async def support(ctx):
     view = discord.ui.View()
