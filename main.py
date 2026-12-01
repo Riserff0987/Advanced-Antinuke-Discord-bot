@@ -4216,7 +4216,7 @@ async def apply_warn_punishment(ctx, member, count):
         elif rule["action"] == "kick":
             await member.kick(reason=reason)
         elif rule["action"] == "ban":
-            await member.ban(reason=reason, delete_message_days=0)
+            await member.ban(reason=reason, delete_message_seconds=0)
         else:
             return
         await ctx.send(f"Warning rule applied to {member.mention}: {rule['action']} at {count} warnings.")
