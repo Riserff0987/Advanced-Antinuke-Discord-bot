@@ -4923,7 +4923,7 @@ async def prefix(ctx, new_prefix: str = None):
 
 HELP_COLOR = 0x5865F2
 HELP_OWNER_COGS = {"ActivityLog", "Premium", "NukeBotDB", "BotOwners", "BotTools"}  # hidden from everyone except the bot owner
-HELP_OWNER_COMMANDS = {"suggestions", "botstatus"}
+HELP_OWNER_COMMANDS = {"suggestions", "botstatus", "servers"}  # standalone owner-only commands: listed under Owners
 HELP_SECTIONS = [  # (cog name, label, emoji, short description)
     ("AntiNuke", "Anti-nuke", "🛡️", "Stops mass bans, deletions and other nukes. Server owner or bot owner."),
     ("Moderation", "Moderation", "🔨", "Moderation and role commands. Each needs its own permission."),
@@ -4977,10 +4977,14 @@ def help_lines(cmd):
 
 
 def section_commands(cog_name):
+    standalone = [c for c in dict.fromkeys(bot.all_commands.values()) if c.cog is None]
     if cog_name is None:
-        return [c for c in dict.fromkeys(bot.all_commands.values()) if c.cog is None]
+        return [c for c in standalone if c.qualified_name not in HELP_OWNER_COMMANDS]
     cog = bot.get_cog(cog_name)
-    return cog.get_commands() if cog else []
+    cmds = list(cog.get_commands()) if cog else []
+    if cog_name == "BotOwners":  # owner-only standalone commands are listed here, not under General
+        cmds += [c for c in standalone if c.qualified_name in HELP_OWNER_COMMANDS]
+    return cmds
 
 
 def help_detail(cmd, prefix):
