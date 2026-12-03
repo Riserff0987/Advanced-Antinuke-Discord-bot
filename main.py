@@ -5168,6 +5168,87 @@ def setup_summary(guild, name):
 ACTIVE_SETUP = {}  # guild id -> the one setup wizard that is open there
 
 
+CUSTOM_LIMIT_FIELDS = ("channel_delete", "role_delete", "ban", "kick")  # four limits, plus the window = five fields
+
+
+def parse_custom_limits(values):
+    """values: text from the form. Returns (limits, window, error). Same ranges as /antinuke limit and /antinuke window."""
+    limits = {}
+    for key in CUSTOM_LIMIT_FIELDS:
+        raw = (values.get(key) or "").strip()
+        if not raw.isdigit() or not 0 <= int(raw) <= 50:
+            return None, None, f"`{key}` must be a number from 0 to 50."
+        limits[key] = int(raw)
+    raw = (values.get("window") or "").strip()
+    if not raw.isdigit() or not 3 <= int(raw) <= 300:
+        return None, None, "The window must be a number from 3 to 300 seconds."
+    return limits, int(raw), None
+
+
+def parse_custom_other(values, guild):
+    """Returns (punishment, log_channel_id, error). An empty log channel keeps the current one."""
+    punish = (values.get("punishment") or "").strip().lower()
+    if punish not in ("ban", "kick", "strip", "quarantine"):
+        return None, None, "The punishment must be ban, kick, strip or quarantine."
+    raw = (values.get("log_channel") or "").strip().strip("<#>")
+    cid = None
+    if raw:
+        if not raw.isdigit():
+            return None, None, "The log channel must be a channel ID or a #channel mention."
+        cid = int(raw)
+        if not isinstance(guild.get_channel(cid), discord.TextChannel):
+            return None, None, "That log channel was not found in this server."
+    return punish, cid, None
+
+
+class CustomLimitsModal(discord.ui.Modal, title="Custom anti-nuke limits"):
+    def __init__(self, wizard):
+        super().__init__()
+        self.wizard = wizard
+        cfg = STORE.get(wizard.guild_id)
+        limits = dict(cfg["limits"])
+        limits.update(wizard.custom_limits)
+        self.fields = {}
+        for key in CUSTOM_LIMIT_FIELDS:
+            ti = discord.ui.TextInput(label=f"{key} per window (0-50)", default=str(limits.get(key, 2)), max_length=3)
+            self.add_item(ti)
+            self.fields[key] = ti
+        ti = discord.ui.TextInput(label="Detection window in seconds (3-300)",
+                                  default=str(wizard.custom_window or cfg["window"]), max_length=3)
+        self.add_item(ti)
+        self.fields["window"] = ti
+
+    async def on_submit(self, interaction):
+        limits, window, err = parse_custom_limits({k: ti.value for k, ti in self.fields.items()})
+        if err:
+            return await interaction.response.send_message(err, ephemeral=True)
+        self.wizard.custom_limits, self.wizard.custom_window = limits, window
+        await self.wizard.refresh(interaction)
+
+
+class CustomOtherModal(discord.ui.Modal, title="Punishment and log channel"):
+    def __init__(self, wizard):
+        super().__init__()
+        self.wizard = wizard
+        cfg = STORE.get(wizard.guild_id)
+        self.punish = discord.ui.TextInput(label="Punishment: ban, kick, strip or quarantine",
+                                           default=wizard.custom_punish or cfg["punishment"], max_length=12)
+        self.channel = discord.ui.TextInput(label="Log channel ID or #mention (empty keeps current)", required=False,
+                                            default=str(wizard.log_channel or cfg.get("log_channel") or ""), max_length=40)
+        self.add_item(self.punish)
+        self.add_item(self.channel)
+
+    async def on_submit(self, interaction):
+        guild = interaction.guild
+        punish, cid, err = parse_custom_other({"punishment": self.punish.value, "log_channel": self.channel.value}, guild)
+        if err:
+            return await interaction.response.send_message(err, ephemeral=True)
+        self.wizard.custom_punish = punish
+        if cid is not None:
+            self.wizard.log_channel = cid
+        await self.wizard.refresh(interaction)
+
+
 class SetupWizard(discord.ui.View):
     """Step-by-step setup in one message: level, log channel, trusted bots/people, review, apply."""
 
@@ -5182,6 +5263,9 @@ class SetupWizard(discord.ui.View):
         self.log_channel = None
         self.trusted = []
         self.quarantine = False
+        self.custom_limits = {}
+        self.custom_window = None
+        self.custom_punish = None
         self.message = None
         self.build()
 
@@ -5232,6 +5316,13 @@ class SetupWizard(discord.ui.View):
             e.add_field(name="Log channel", value=f"<#{self.log_channel}>" if self.log_channel else "none", inline=True)
             e.add_field(name="Trusted", value=", ".join(f"<@{i}>" for i in self.trusted) or "none", inline=False)
             e.add_field(name="Quarantine", value="on: role and channel lockout will be set up" if self.quarantine else "off", inline=False)
+            if self.custom_limits or self.custom_window or self.custom_punish:
+                parts = [f"{k}={v}" for k, v in self.custom_limits.items()]
+                if self.custom_window:
+                    parts.append(f"window={self.custom_window}s")
+                if self.custom_punish:
+                    parts.append(f"punishment={self.custom_punish}")
+                e.add_field(name="Custom values", value=", ".join(parts), inline=False)
         return e
 
     def button(self, label, style, callback):
@@ -5266,6 +5357,8 @@ class SetupWizard(discord.ui.View):
             self.button("Quarantine: " + ("on" if self.quarantine else "off"),
                         discord.ButtonStyle.primary if self.quarantine else discord.ButtonStyle.secondary,
                         self.toggle_quarantine)
+            self.button("Customize limits", discord.ButtonStyle.primary, self.open_limits)
+            self.button("Punishment and log", discord.ButtonStyle.primary, self.open_other)
             self.button("Apply", discord.ButtonStyle.success, self.apply)
             self.button("Back", discord.ButtonStyle.secondary, self.go(2))
             self.button("Cancel", discord.ButtonStyle.danger, self.cancel)
@@ -5299,6 +5392,20 @@ class SetupWizard(discord.ui.View):
         self.build()
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
+    async def open_limits(self, interaction):
+        await interaction.response.send_modal(CustomLimitsModal(self))
+
+    async def open_other(self, interaction):
+        await interaction.response.send_modal(CustomOtherModal(self))
+
+    async def refresh(self, interaction):
+        if self.message is not None:
+            try:
+                await self.message.edit(embed=self.embed(), view=self)
+            except discord.HTTPException:
+                pass
+        await interaction.response.send_message("Saved. Press Apply on the setup message when you are ready.", ephemeral=True)
+
     async def apply(self, interaction):
         try:
             await self._apply(interaction)
@@ -5319,6 +5426,12 @@ class SetupWizard(discord.ui.View):
             return
         apply_setup_preset(g, self.level)
         cfg = STORE.get(g.id)
+        if self.custom_limits:
+            cfg["limits"].update(self.custom_limits)
+        if self.custom_window:
+            cfg["window"] = self.custom_window
+        if self.custom_punish:
+            cfg["punishment"] = self.custom_punish
         if self.log_channel:
             cfg["log_channel"] = self.log_channel
         added = 0
