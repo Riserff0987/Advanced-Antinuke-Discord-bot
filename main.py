@@ -5233,7 +5233,7 @@ class CustomOtherModal(discord.ui.Modal, title="Punishment and log channel"):
         cfg = STORE.get(wizard.guild_id)
         self.punish = discord.ui.TextInput(label="Punishment: ban, kick, strip or quarantine",
                                            default=wizard.custom_punish or cfg["punishment"], max_length=12)
-        self.channel = discord.ui.TextInput(label="Log channel ID or #mention (empty keeps current)", required=False,
+        self.channel = discord.ui.TextInput(label="Log channel (ID or #mention)", placeholder="empty keeps the current one", required=False,
                                             default=str(wizard.log_channel or cfg.get("log_channel") or ""), max_length=40)
         self.add_item(self.punish)
         self.add_item(self.channel)
