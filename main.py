@@ -5357,11 +5357,11 @@ class SetupWizard(discord.ui.View):
             self.button("Quarantine: " + ("on" if self.quarantine else "off"),
                         discord.ButtonStyle.primary if self.quarantine else discord.ButtonStyle.secondary,
                         self.toggle_quarantine)
-            self.button("Customize limits", discord.ButtonStyle.primary, self.open_limits)
-            self.button("Punishment and log", discord.ButtonStyle.primary, self.open_other)
             self.button("Apply", discord.ButtonStyle.success, self.apply)
             self.button("Back", discord.ButtonStyle.secondary, self.go(2))
             self.button("Cancel", discord.ButtonStyle.danger, self.cancel)
+        self.button("Customize limits", discord.ButtonStyle.primary, self.open_limits)
+        self.button("Punishment and log", discord.ButtonStyle.primary, self.open_other)
 
     def pick(self, level):
         async def callback(interaction):
