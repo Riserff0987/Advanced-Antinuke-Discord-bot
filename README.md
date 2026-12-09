@@ -147,6 +147,7 @@ MIT. See the LICENSE file.
 - `/ping`: Check the bot's latency.
 - `/prefix`: Show or change the bot prefix for this server.
 - `/privacy`: Premium: export or delete this server's stored data.
+- `/pruneprotect`: Give every member a role so Discord prune cannot remove them.
 - `/purge`: Delete recent messages (1-100).
 - `/quarantine`: Show the Quarantine role and how many members are quarantined.
 - `/quarantine add`: Quarantine a member manually.
