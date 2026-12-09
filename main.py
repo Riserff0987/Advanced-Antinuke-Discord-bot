@@ -4363,6 +4363,108 @@ class SuggestionsAndBugs(commands.Cog):
 SLOW_ACTIONS = ("ban", "kick", "channel_delete", "role_delete", "member_prune")
 
 
+PRUNE_ROLE_NAME = "Prune protected"
+
+
+def prune_record(gid):
+    return BOT_SETTINGS.data.get("prune_protect", {}).get(str(gid))
+
+
+def prune_role_problem(guild, role):
+    """Why a role cannot be given to every member, or None if it is safe to use."""
+    if role.is_default() or role.managed:
+        return "that role is @everyone or is managed by an integration"
+    if role >= guild.me.top_role:
+        return "that role is at or above my highest role, so I cannot give it out"
+    bad = [p for p in DANGEROUS_PERMS if getattr(role.permissions, p, False)]
+    if bad:
+        return "that role has dangerous permissions (" + ", ".join(bad) + "), so it cannot go to everyone"
+    return None
+
+
+class PruneProtect(commands.Cog):
+    """Gives every member a role. Discord's prune only removes members who have no roles, so this keeps them safe.
+    New members get the role when they join."""
+
+    def __init__(self, bot):
+        self.bot = bot
+        self.tasks = {}
+
+    @commands.hybrid_command(name="pruneprotect", description="Give every member a role so Discord prune cannot remove them.")
+    @commands.guild_only()
+    @commands.has_guild_permissions(manage_guild=True)
+    async def pruneprotect(self, ctx, action: str, role: discord.Role = None):
+        """on, off or status. With no role, a new role called Prune protected is created."""
+        guild = ctx.guild
+        action = action.lower()
+        rec = prune_record(guild.id)
+        if action == "status":
+            if not rec:
+                return await ctx.send("Prune protection is off.")
+            r = guild.get_role(rec["role"])
+            return await ctx.send(f"Prune protection is {'on' if rec['on'] else 'off'}, role: {r.mention if r else 'deleted'}.")
+        if action == "off":
+            if rec:
+                rec["on"] = False
+                BOT_SETTINGS.save()
+            task = self.tasks.pop(guild.id, None)
+            if task and not task.done():
+                task.cancel()
+            return await ctx.send("Prune protection is off. Members keep the role they already have.")
+        if action != "on":
+            return await ctx.send("Use `on`, `off` or `status`.")
+        if not guild.me.guild_permissions.manage_roles:
+            return await ctx.send("I need the Manage Roles permission for this.")
+        if role is None:
+            try:
+                role = await guild.create_role(name=PRUNE_ROLE_NAME, permissions=discord.Permissions.none(),
+                                               reason=f"Prune protection set up by {ctx.author}")
+            except discord.HTTPException as exc:
+                return await ctx.send(f"I could not create the role: {str(exc)[:150]}")
+        else:
+            problem = prune_role_problem(guild, role)
+            if problem:
+                return await ctx.send(f"Prune protection was not turned on: {problem}.")
+        BOT_SETTINGS.data.setdefault("prune_protect", {})[str(guild.id)] = {"role": role.id, "on": True}
+        BOT_SETTINGS.save()
+        await ctx.send(f"Prune protection is on with {role.mention}. Existing members are getting it now, "
+                       "and new members get it when they join.")
+        old = self.tasks.get(guild.id)
+        if old and not old.done():
+            old.cancel()
+        self.tasks[guild.id] = asyncio.create_task(self.backfill(guild, role.id, ctx.channel))
+
+    async def backfill(self, guild, role_id, channel):
+        added = failed = 0
+        role = guild.get_role(role_id)
+        async for member in guild.fetch_members(limit=None):
+            rec = prune_record(guild.id)
+            if role is None or not rec or not rec["on"] or rec["role"] != role_id:
+                return  # turned off, or the role was changed, while this was running
+            if member.bot or role in member.roles:
+                continue
+            try:
+                await member.add_roles(role, reason="Prune protection")
+                added += 1
+            except discord.HTTPException:
+                failed += 1
+            await asyncio.sleep(0.25)  # a gentle pace; discord.py also waits out rate limits
+        await channel.send(f"Prune protection finished: {added} member(s) got {role.mention}, {failed} failed.")
+
+    @commands.Cog.listener("on_member_join")
+    async def give_on_join(self, member):
+        rec = prune_record(member.guild.id)
+        if member.bot or not rec or not rec["on"]:
+            return
+        role = member.guild.get_role(rec["role"])
+        if role is None:
+            return
+        try:
+            await member.add_roles(role, reason="Prune protection")
+        except discord.HTTPException:
+            pass
+
+
 class SlowBurn(commands.Cog):
     """Catches slow attacks: destructive actions spread over an hour, one at a time."""
 
@@ -4756,6 +4858,7 @@ class Bot(commands.Bot):
         await self.add_cog(WarnPunish(self))
         await self.add_cog(SuggestionsAndBugs(self))
         await self.add_cog(SlowBurn(self))
+        await self.add_cog(PruneProtect(self))
         await self.add_cog(AntiRaid(self))
         await load_ai(self)
         import hashlib
