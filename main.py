@@ -5357,11 +5357,11 @@ class SetupWizard(discord.ui.View):
             self.button("Quarantine: " + ("on" if self.quarantine else "off"),
                         discord.ButtonStyle.primary if self.quarantine else discord.ButtonStyle.secondary,
                         self.toggle_quarantine)
-            self.button("Apply", discord.ButtonStyle.success, self.apply)
             self.button("Back", discord.ButtonStyle.secondary, self.go(2))
             self.button("Cancel", discord.ButtonStyle.danger, self.cancel)
         self.button("Customize limits", discord.ButtonStyle.primary, self.open_limits)
         self.button("Punishment and log", discord.ButtonStyle.primary, self.open_other)
+        self.button("Apply", discord.ButtonStyle.success, self.apply)
 
     def pick(self, level):
         async def callback(interaction):
@@ -5407,6 +5407,8 @@ class SetupWizard(discord.ui.View):
         await interaction.response.send_message("Saved. Press Apply on the setup message when you are ready.", ephemeral=True)
 
     async def apply(self, interaction):
+        if self.level is None:
+            self.level = "Recommended"  # applied from the first step, before a level is picked
         try:
             await self._apply(interaction)
         except Exception as exc:
