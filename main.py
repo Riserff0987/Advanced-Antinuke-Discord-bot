@@ -5369,6 +5369,8 @@ class SetupWizard(discord.ui.View):
         self.custom_limits = {}
         self.custom_window = None
         self.custom_punish = None
+        self.prune = False
+        self.prune_role = None
         self.message = None
         self.build()
 
@@ -5419,6 +5421,7 @@ class SetupWizard(discord.ui.View):
             e.add_field(name="Log channel", value=f"<#{self.log_channel}>" if self.log_channel else "none", inline=True)
             e.add_field(name="Trusted", value=", ".join(f"<@{i}>" for i in self.trusted) or "none", inline=False)
             e.add_field(name="Quarantine", value="on: role and channel lockout will be set up" if self.quarantine else "off", inline=False)
+            e.add_field(name="Prune protection", value=("on, role " + (self.prune_role.mention if self.prune_role else f"'{PRUNE_ROLE_NAME}' (new)")) if self.prune else "off", inline=False)
             if self.custom_limits or self.custom_window or self.custom_punish:
                 parts = [f"{k}={v}" for k, v in self.custom_limits.items()]
                 if self.custom_window:
@@ -5460,6 +5463,12 @@ class SetupWizard(discord.ui.View):
             self.button("Quarantine: " + ("on" if self.quarantine else "off"),
                         discord.ButtonStyle.primary if self.quarantine else discord.ButtonStyle.secondary,
                         self.toggle_quarantine)
+            self.button("Prune protection: " + ("on" if self.prune else "off"),
+                        discord.ButtonStyle.primary if self.prune else discord.ButtonStyle.secondary,
+                        self.toggle_prune)
+            sel = discord.ui.RoleSelect(placeholder="Prune role (empty = create a new one)", min_values=0, max_values=1)
+            sel.callback = self.on_prune_role
+            self.add_item(sel)
             self.button("Back", discord.ButtonStyle.secondary, self.go(2))
             self.button("Cancel", discord.ButtonStyle.danger, self.cancel)
         self.button("Customize limits", discord.ButtonStyle.primary, self.open_limits)
@@ -5489,6 +5498,16 @@ class SetupWizard(discord.ui.View):
     async def on_trusted(self, interaction):
         self.trusted = [int(v) for v in interaction.data.get("values", [])]
         await interaction.response.defer()
+
+    async def toggle_prune(self, interaction):
+        self.prune = not self.prune
+        self.build()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    async def on_prune_role(self, interaction):
+        ids = interaction.data.get("values", [])
+        self.prune_role = interaction.guild.get_role(int(ids[0])) if ids else None
+        await interaction.response.edit_message(embed=self.embed(), view=self)
 
     async def toggle_quarantine(self, interaction):
         self.quarantine = not self.quarantine
@@ -5554,11 +5573,35 @@ class SetupWizard(discord.ui.View):
                             + (f", {failed} failed" if failed else ""), inline=False)
             except Exception as exc:
                 e.add_field(name="Quarantine", value=f"Could not set up quarantine: {clip(str(exc) or type(exc).__name__, 200)}. Check Manage Roles and Manage Channels.", inline=False)
+        if self.prune:
+            try:
+                e.add_field(name="Prune protection", value=await self.setup_prune(g, interaction), inline=False)
+            except Exception as exc:
+                e.add_field(name="Prune protection", value=f"Could not turn it on: {clip(str(exc) or type(exc).__name__, 200)}", inline=False)
         self.disable()
         try:
             await interaction.edit_original_response(embed=e, view=self)
         except discord.HTTPException:
             await interaction.followup.send(embed=e, ephemeral=True)
+
+    async def setup_prune(self, g, interaction):
+        role = self.prune_role
+        if role is None:
+            role = await g.create_role(name=PRUNE_ROLE_NAME, permissions=discord.Permissions.none(),
+                                       reason="Prune protection set up by the setup wizard")
+        else:
+            problem = prune_role_problem(g, role)
+            if problem:
+                return f"not turned on: {problem}"
+        BOT_SETTINGS.data.setdefault("prune_protect", {})[str(g.id)] = {"role": role.id, "on": True}
+        BOT_SETTINGS.save()
+        cog = interaction.client.get_cog("PruneProtect")
+        if cog:
+            old = cog.tasks.get(g.id)
+            if old and not old.done():
+                old.cancel()
+            cog.tasks[g.id] = asyncio.create_task(cog.backfill(g, role.id, interaction.channel))
+        return f"on with {role.mention}; existing members are getting it now, new members get it on join"
 
     async def cancel(self, interaction):
         self.disable()
